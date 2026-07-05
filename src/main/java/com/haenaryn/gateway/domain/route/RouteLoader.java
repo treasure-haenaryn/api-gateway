@@ -2,7 +2,10 @@ package com.haenaryn.gateway.domain.route;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.haenaryn.gateway.auth.AuthFilter;
 import com.haenaryn.gateway.cache.CacheConfig;
+import com.haenaryn.gateway.filter.ApiKeyScopeFilter;
+import com.haenaryn.gateway.filter.RateLimitFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -41,6 +44,9 @@ public class RouteLoader implements ApplicationRunner {
     private final RouteRepository routeRepository;
     private final CacheManager cacheManager;
     private final ObjectMapper objectMapper;
+    private final AuthFilter authFilter;
+    private final ApiKeyScopeFilter apiKeyScopeFilter;
+    private final RateLimitFilter rateLimitFilter;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -126,6 +132,17 @@ public class RouteLoader implements ApplicationRunner {
 
         // Retry 설정 적용 (retry_config JSONB)
         applyRetry(routeRecord, builder);
+
+        // 스코프 검증은 API_KEY 정책에서만 부착
+        // Rate Limit은 항상 부착 (IP 기반 + API Key 기반 모두 처리)
+        builder.filter(rateLimitFilter);
+
+        if (routeRecord.getAuthPolicy() == AuthPolicy.API_KEY) {
+            builder.filter(apiKeyScopeFilter);
+        }
+
+        // 인증은 가장 먼저 실행되어야 하므로 가장 나중에 부착 (마지막 filter()가 가장 먼저 실행됨)
+        builder.filter(authFilter.forPolicy(routeRecord.getAuthPolicy()));
 
         return builder.build();
     }

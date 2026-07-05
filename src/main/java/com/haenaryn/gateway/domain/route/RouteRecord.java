@@ -27,4 +27,5 @@ public class RouteRecord {
     private final LocalDateTime createdAt;
     private final String updatedBy;
     private final LocalDateTime updatedAt;
+    private final AuthPolicy authPolicy;
 }
