@@ -1,12 +1,9 @@
 package com.haenaryn.gateway;
 
-import org.junit.jupiter.api.Disabled;
+import com.haenaryn.gateway.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
-@Disabled
-class ApiGatewayApplicationTests {
+class ApiGatewayApplicationTests extends AbstractIntegrationTest {
 
     @Test
     void contextLoads() {

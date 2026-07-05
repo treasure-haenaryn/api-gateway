@@ -1,13 +1,17 @@
 package com.haenaryn.gateway.domain.route;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.haenaryn.gateway.auth.AuthFilter;
 import com.haenaryn.gateway.cache.CacheConfig;
+import com.haenaryn.gateway.filter.ApiKeyScopeFilter;
+import com.haenaryn.gateway.filter.RateLimitFilter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
+import org.springframework.web.servlet.function.HandlerFilterFunction;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
 
@@ -15,13 +19,19 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RouteLoaderTest {
 
     private RouteRepository routeRepository;
     private CacheManager cacheManager;
+    private AuthFilter authFilter;
+    private ApiKeyScopeFilter apiKeyScopeFilter;
+    private RateLimitFilter rateLimitFilter;
     private RouteLoader routeLoader;
 
     @BeforeEach
@@ -30,7 +40,19 @@ class RouteLoaderTest {
         CaffeineCacheManager manager = new CaffeineCacheManager();
         manager.setCacheNames(List.of(CacheConfig.ROUTE_CACHE));
         cacheManager = manager;
-        routeLoader = new RouteLoader(routeRepository, cacheManager, new ObjectMapper());
+
+        authFilter = mock(AuthFilter.class);
+        apiKeyScopeFilter = mock(ApiKeyScopeFilter.class);
+        rateLimitFilter = mock(RateLimitFilter.class);
+
+        // buildSingleRoute()가 builder.filter(authFilter.forPolicy(...))를 호출하므로
+        // 통과용 HandlerFilterFunction을 반환하도록 스텁
+        HandlerFilterFunction<ServerResponse, ServerResponse> passThrough =
+                (request, next) -> next.handle(request);
+        when(authFilter.forPolicy(any())).thenReturn(passThrough);
+
+        routeLoader = new RouteLoader(routeRepository, cacheManager, new ObjectMapper(),
+                authFilter, apiKeyScopeFilter, rateLimitFilter);
     }
 
     private RouteRecord.RouteRecordBuilder baseRoute(String routeId, int priority) {
@@ -39,6 +61,7 @@ class RouteLoaderTest {
                 .routeId(routeId)
                 .downstreamUri("http://localhost:1080")
                 .priority(priority)
+                .authPolicy(AuthPolicy.API_KEY)
                 .isActive(true)
                 .isDeleted(false);
     }
@@ -56,6 +79,23 @@ class RouteLoaderTest {
         Cache cache = cacheManager.getCache(CacheConfig.ROUTE_CACHE);
         assertThat(cache.get("route-a", RouteRecord.class)).isNotNull();
         assertThat(cache.get("route-b", RouteRecord.class)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("캐시에 반영된 라우팅은 authPolicy 값을 그대로 보존한다")
+    void loadRoutesPreservesAuthPolicy() {
+        when(routeRepository.findAllActive()).thenReturn(List.of(
+                baseRoute("route-public", 1).authPolicy(AuthPolicy.PUBLIC).build(),
+                baseRoute("route-jwt", 2).authPolicy(AuthPolicy.JWT).build()
+        ));
+
+        routeLoader.loadRoutes();
+
+        Cache cache = cacheManager.getCache(CacheConfig.ROUTE_CACHE);
+        assertThat(cache.get("route-public", RouteRecord.class).getAuthPolicy())
+                .isEqualTo(AuthPolicy.PUBLIC);
+        assertThat(cache.get("route-jwt", RouteRecord.class).getAuthPolicy())
+                .isEqualTo(AuthPolicy.JWT);
     }
 
     @Test
@@ -132,5 +172,20 @@ class RouteLoaderTest {
         RouterFunction<ServerResponse> result = routeLoader.buildRouterFunction();
 
         assertThat(result).isNotNull();
+    }
+
+    @Test
+    @DisplayName("buildRouterFunction은 각 라우팅의 authPolicy에 맞는 AuthFilter를 부착한다")
+    void buildRouterFunctionAttachesAuthFilterPerPolicy() {
+        when(routeRepository.findAllActive()).thenReturn(List.of(
+                baseRoute("route-public", 1).authPolicy(AuthPolicy.PUBLIC).build(),
+                baseRoute("route-jwt", 2).authPolicy(AuthPolicy.JWT).build()
+        ));
+        routeLoader.loadRoutes();
+
+        routeLoader.buildRouterFunction();
+
+        verify(authFilter, times(1)).forPolicy(AuthPolicy.PUBLIC);
+        verify(authFilter, times(1)).forPolicy(AuthPolicy.JWT);
     }
 }
