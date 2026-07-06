@@ -143,11 +143,11 @@ public class RouteLoader {
 
         INTERNAL_HEADERS.forEach(header -> builder.before(removeRequestHeader(header)));
 
-        // 서킷브레이커 설정 적용 (circuit_breaker_config JSONB)
-        applyCircuitBreaker(routeRecord, builder);
-
         // Retry 설정 적용 (retry_config JSONB)
         applyRetry(routeRecord, builder);
+
+        // 서킷브레이커 설정 적용 (circuit_breaker_config JSONB)
+        applyCircuitBreaker(routeRecord, builder);
 
         // 스코프 검증은 API_KEY 정책에서만 부착
         // Rate Limit은 항상 부착 (IP 기반 + API Key 기반 모두 처리)
