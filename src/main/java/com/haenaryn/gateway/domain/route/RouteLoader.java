@@ -9,8 +9,6 @@ import com.haenaryn.gateway.filter.MetricsFilter;
 import com.haenaryn.gateway.filter.RateLimitFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.caffeine.CaffeineCache;
@@ -40,7 +38,7 @@ import static org.springframework.cloud.gateway.server.mvc.handler.HandlerFuncti
 @Component
 @EnableScheduling
 @RequiredArgsConstructor
-public class RouteLoader implements ApplicationRunner {
+public class RouteLoader {
 
     private final RouteRepository routeRepository;
     private final CacheManager cacheManager;
@@ -49,11 +47,7 @@ public class RouteLoader implements ApplicationRunner {
     private final ApiKeyScopeFilter apiKeyScopeFilter;
     private final RateLimitFilter rateLimitFilter;
     private final MetricsFilter metricsFilter;
-
-    @Override
-    public void run(ApplicationArguments args) {
-        loadRoutes();
-    }
+    private final DynamicRouterFunction dynamicRouterFunction;
 
     @Scheduled(fixedDelayString = "${gateway.cache.route-reload-interval-ms:30000}")
     public void scheduledReload() {
@@ -79,6 +73,8 @@ public class RouteLoader implements ApplicationRunner {
         routes.forEach(r -> cache.put(r.getRouteId(), r));
 
         log.info("[RouteLoader] 라우팅 캐시 로드 완료 — 총 {}개", routes.size());
+
+        rebuildRouter();
     }
 
     public void refreshRoute(String routeId) {
@@ -98,6 +94,13 @@ public class RouteLoader implements ApplicationRunner {
                     log.info("[RouteLoader] 라우팅 캐시 제거 (DB 없음) — routeId: {}", routeId);
                 }
         );
+
+        rebuildRouter();
+    }
+
+    // 캐시 변경 후 RouterFunction을 다시 조립해 DynamicRouterFunction의 위임 대상을 교체한다.
+    private void rebuildRouter() {
+        dynamicRouterFunction.replace(buildRouterFunction());
     }
 
     public RouterFunction<ServerResponse> buildRouterFunction() {

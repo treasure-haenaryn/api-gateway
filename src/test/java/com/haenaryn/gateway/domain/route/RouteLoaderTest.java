@@ -34,6 +34,7 @@ class RouteLoaderTest {
     private ApiKeyScopeFilter apiKeyScopeFilter;
     private RateLimitFilter rateLimitFilter;
     private MetricsFilter metricsFilter;
+    private DynamicRouterFunction dynamicRouterFunction;
     private RouteLoader routeLoader;
 
     @BeforeEach
@@ -47,6 +48,7 @@ class RouteLoaderTest {
         apiKeyScopeFilter = mock(ApiKeyScopeFilter.class);
         rateLimitFilter = mock(RateLimitFilter.class);
         metricsFilter = mock(MetricsFilter.class);
+        dynamicRouterFunction = mock(DynamicRouterFunction.class);
 
         // buildSingleRoute()가 builder.filter(authFilter.forPolicy(...)) /
         // builder.filter(metricsFilter.forRoute(...))를 호출하므로
@@ -57,7 +59,7 @@ class RouteLoaderTest {
         when(metricsFilter.forRoute(any())).thenReturn(passThrough);
 
         routeLoader = new RouteLoader(routeRepository, cacheManager, new ObjectMapper(),
-                authFilter, apiKeyScopeFilter, rateLimitFilter, metricsFilter);
+                authFilter, apiKeyScopeFilter, rateLimitFilter, metricsFilter, dynamicRouterFunction);
     }
 
     private RouteRecord.RouteRecordBuilder baseRoute(String routeId, int priority) {
@@ -180,32 +182,51 @@ class RouteLoaderTest {
     }
 
     @Test
-    @DisplayName("buildRouterFunction은 각 라우팅의 authPolicy에 맞는 AuthFilter를 부착한다")
-    void buildRouterFunctionAttachesAuthFilterPerPolicy() {
+    @DisplayName("loadRoutes는 각 라우팅의 authPolicy에 맞는 AuthFilter를 부착해 라우터를 재조립한다")
+    void loadRoutesAttachesAuthFilterPerPolicy() {
         when(routeRepository.findAllActive()).thenReturn(List.of(
                 baseRoute("route-public", 1).authPolicy(AuthPolicy.PUBLIC).build(),
                 baseRoute("route-jwt", 2).authPolicy(AuthPolicy.JWT).build()
         ));
-        routeLoader.loadRoutes();
 
-        routeLoader.buildRouterFunction();
+        routeLoader.loadRoutes();
 
         verify(authFilter, times(1)).forPolicy(AuthPolicy.PUBLIC);
         verify(authFilter, times(1)).forPolicy(AuthPolicy.JWT);
     }
 
     @Test
-    @DisplayName("buildRouterFunction은 각 라우팅의 routeId로 MetricsFilter를 부착한다")
-    void buildRouterFunctionAttachesMetricsFilterPerRoute() {
+    @DisplayName("loadRoutes는 각 라우팅의 routeId로 MetricsFilter를 부착해 라우터를 재조립한다")
+    void loadRoutesAttachesMetricsFilterPerRoute() {
         when(routeRepository.findAllActive()).thenReturn(List.of(
                 baseRoute("route-a", 1).build(),
                 baseRoute("route-b", 2).build()
         ));
-        routeLoader.loadRoutes();
 
-        routeLoader.buildRouterFunction();
+        routeLoader.loadRoutes();
 
         verify(metricsFilter, times(1)).forRoute("route-a");
         verify(metricsFilter, times(1)).forRoute("route-b");
+    }
+
+    @Test
+    @DisplayName("loadRoutes 호출 시 DynamicRouterFunction의 위임 대상이 교체된다")
+    void loadRoutesReplacesDynamicRouterFunction() {
+        when(routeRepository.findAllActive()).thenReturn(List.of(baseRoute("route-a", 1).build()));
+
+        routeLoader.loadRoutes();
+
+        verify(dynamicRouterFunction, times(1)).replace(any());
+    }
+
+    @Test
+    @DisplayName("refreshRoute 호출 시에도 DynamicRouterFunction의 위임 대상이 교체된다")
+    void refreshRouteReplacesDynamicRouterFunction() {
+        when(routeRepository.findByRouteId("route-a"))
+                .thenReturn(Optional.of(baseRoute("route-a", 1).build()));
+
+        routeLoader.refreshRoute("route-a");
+
+        verify(dynamicRouterFunction, times(1)).replace(any());
     }
 }
