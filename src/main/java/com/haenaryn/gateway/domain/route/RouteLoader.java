@@ -211,7 +211,6 @@ public class RouteLoader {
                     .setRetries(retries)
                     .setSeries(Set.of(HttpStatus.Series.SERVER_ERROR))
                     .setMethods(Set.of(HttpMethod.GET))
-                    .setCacheBody(true)
             ));
 
             log.debug("[RouteLoader] Retry 적용 — routeId: {}, retries: {}",
