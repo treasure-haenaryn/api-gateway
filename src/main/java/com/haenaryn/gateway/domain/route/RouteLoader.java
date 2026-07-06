@@ -23,6 +23,7 @@ import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerResponse;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -204,7 +205,7 @@ public class RouteLoader {
             Map<String, Object> config = objectMapper.readValue(
                     routeRecord.getRetryConfig(), new TypeReference<>() {});
 
-            int retries = (int) config.getOrDefault("retries", 3);
+            int retries = (int) config.getOrDefault("retries", 2);
 
             // GET만 재시도 (멱등성 없는 POST/PUT/DELETE 제외)
             builder.filter(retry(r -> r
