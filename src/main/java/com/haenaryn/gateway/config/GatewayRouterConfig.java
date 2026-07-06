@@ -2,7 +2,6 @@ package com.haenaryn.gateway.config;
 
 import com.haenaryn.gateway.domain.route.RouteLoader;
 import com.haenaryn.gateway.filter.LoggingFilter;
-import com.haenaryn.gateway.filter.MetricsFilter;
 import com.haenaryn.gateway.filter.SecurityHeaderFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,7 +18,6 @@ public class GatewayRouterConfig {
 
     private final RouteLoader routeLoader;
     private final LoggingFilter loggingFilter;
-    private final MetricsFilter metricsFilter;
     private final SecurityHeaderFilter securityHeaderFilter;
 
     @Bean
@@ -35,11 +33,10 @@ public class GatewayRouterConfig {
                     .build();
         }
 
-        // 전역 필터 체인 등록 (인증/스코프/Rate Limit은 라우팅별로 RouteLoader에서 부착됨)
+        // 전역 필터 체인 등록 (인증/스코프/Rate Limit/메트릭은 라우팅별로 RouteLoader에서 부착됨)
         // .filter() 체이닝은 마지막에 등록된 필터가 가장 먼저 실행됨 (역순)
         RouterFunction<ServerResponse> filtered = routerFunction
                 .filter(securityHeaderFilter)
-                .filter(metricsFilter)
                 .filter(loggingFilter);
 
         log.info("[GatewayRouterConfig] RouterFunction 등록 완료");

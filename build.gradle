@@ -2,6 +2,7 @@ plugins {
     id 'java'
     id 'org.springframework.boot' version '4.0.7'
     id 'io.spring.dependency-management' version '1.1.7'
+    id 'jacoco'
 }
 
 group = 'com.haenaryn'
@@ -26,15 +27,13 @@ dependencies {
     // Spring Cloud Gateway MVC
     implementation 'org.springframework.cloud:spring-cloud-starter-gateway-server-webmvc'
 
-    // JDBC (JPA 대신 — 단순 조회 위주 + 로컬 캐시 구조에 적합)
+    // JDBC
     implementation 'org.springframework.boot:spring-boot-starter-jdbc'
 
     // PostgreSQL
-    runtimeOnly 'org.postgresql:postgresql'
     implementation 'org.postgresql:postgresql'
 
-    // Flyway (spring-boot-starter-flyway 사용 필수 — Spring Boot 4 모듈화로
-    // flyway-core만 있으면 AutoConfiguration 비활성화됨)
+    // Flyway
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
     implementation 'org.flywaydb:flyway-database-postgresql'
 
@@ -66,6 +65,22 @@ dependencies {
     // Test
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    // TestRestTemplate (Spring Boot 4부터 spring-boot-starter-test에서 분리된 별도 모듈)
+    testImplementation 'org.springframework.boot:spring-boot-resttestclient'
+    testImplementation 'org.springframework.boot:spring-boot-restclient'
+
+    // Testcontainers
+    testImplementation platform('org.testcontainers:testcontainers-bom:1.20.4')
+    testImplementation 'org.testcontainers:junit-jupiter'
+    testImplementation 'org.testcontainers:postgresql'
+    testImplementation 'com.redis:testcontainers-redis:2.2.4'
+
+    // WireMock (서킷브레이커/Retry 테스트용 다운스트림 목킹)
+    testImplementation 'org.wiremock:wiremock-standalone:3.9.2'
+
+    // Awaitility (비동기 캐시 동기화 / 서킷브레이커 상태 전환 검증)
+    testImplementation 'org.awaitility:awaitility:4.2.2'
 }
 
 dependencyManagement {
@@ -76,4 +91,54 @@ dependencyManagement {
 
 tasks.named('test') {
     useJUnitPlatform()
+    finalizedBy jacocoTestReport
+
+    testLogging {
+        events "passed", "skipped", "failed"
+        exceptionFormat "full"
+        showStandardStreams = false
+        displayGranularity = 2
+    }
 }
+
+jacoco {
+    toolVersion = "0.8.14"
+}
+
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true
+        html.required = true
+        csv.required = false
+    }
+    afterEvaluate {
+        classDirectories.setFrom(files(classDirectories.files.collect {
+            fileTree(dir: it, exclude: [
+                'com/haenaryn/gateway/ApiGatewayApplication.class'
+            ])
+        }))
+    }
+}
+
+jacocoTestCoverageVerification {
+    dependsOn jacocoTestReport
+    violationRules {
+        rule {
+            limit {
+                counter = 'LINE'
+                value = 'COVEREDRATIO'
+                minimum = 0.80
+            }
+        }
+    }
+    afterEvaluate {
+        classDirectories.setFrom(files(classDirectories.files.collect {
+            fileTree(dir: it, exclude: [
+                'com/haenaryn/gateway/ApiGatewayApplication.class'
+            ])
+        }))
+    }
+}
+
+check.dependsOn jacocoTestCoverageVerification

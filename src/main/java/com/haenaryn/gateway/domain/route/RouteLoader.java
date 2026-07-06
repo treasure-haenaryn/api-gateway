@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haenaryn.gateway.auth.AuthFilter;
 import com.haenaryn.gateway.cache.CacheConfig;
 import com.haenaryn.gateway.filter.ApiKeyScopeFilter;
+import com.haenaryn.gateway.filter.MetricsFilter;
 import com.haenaryn.gateway.filter.RateLimitFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -47,6 +48,7 @@ public class RouteLoader implements ApplicationRunner {
     private final AuthFilter authFilter;
     private final ApiKeyScopeFilter apiKeyScopeFilter;
     private final RateLimitFilter rateLimitFilter;
+    private final MetricsFilter metricsFilter;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -123,7 +125,8 @@ public class RouteLoader implements ApplicationRunner {
         var builder = route(routeRecord.getRouteId())
                 .route(RequestPredicates.all()
                         .and(RequestPredicates.path("/fallback/**").negate())
-                        .and(RequestPredicates.path("/actuator/**").negate()),
+                        .and(RequestPredicates.path("/actuator/**").negate())
+                        .and(RequestPredicates.path("/error").negate()),
                         http())
                 .before(uri(URI.create(routeRecord.getDownstreamUri())));
 
@@ -144,6 +147,9 @@ public class RouteLoader implements ApplicationRunner {
         // 인증은 가장 먼저 실행되어야 하므로 가장 나중에 부착 (마지막 filter()가 가장 먼저 실행됨)
         builder.filter(authFilter.forPolicy(routeRecord.getAuthPolicy()));
 
+        // 메트릭은 가장 바깥쪽에서 전체 처리 시간(인증 실패 포함)을 재야 하므로 가장 마지막에 부착
+        builder.filter(metricsFilter.forRoute(routeRecord.getRouteId()));
+
         return builder.build();
     }
 
@@ -158,7 +164,11 @@ public class RouteLoader implements ApplicationRunner {
 
             builder.filter(circuitBreaker(cb -> cb
                     .setId(cbName)
-                    .setFallbackUri("forward:/fallback")
+                    // 라우팅 ID를 폴백 URL 경로 자체에 넣어야 함.
+                    // Spring Cloud Gateway MVC의 forward:/fallback이 외부 @RestController로
+                    // 넘어갈 때는 헤더/요청속성 모두 전달이 보장되지 않음
+                    // (공식 문서에서도 외부 컨트롤러 시나리오에는 별도 FallbackHeaders 필터가 필요하다고 명시)
+                    .setFallbackUri("forward:/fallback/" + routeRecord.getRouteId())
                     .setStatusCodes(Set.of(
                             String.valueOf(HttpStatus.INTERNAL_SERVER_ERROR.value()),
                             String.valueOf(HttpStatus.BAD_GATEWAY.value()),
