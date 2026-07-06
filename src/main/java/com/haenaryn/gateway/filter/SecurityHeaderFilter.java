@@ -10,13 +10,16 @@ import org.springframework.web.servlet.function.ServerResponse;
 
 import java.util.List;
 
+/**
+ * 내부 전용 헤더(X-User-*, X-Internal-Token) 위조 시도를 감지해 로깅한다.
+ * 실제 제거는 RouteLoader가 라우팅별로 부착하는 removeRequestHeader()가 담당한다 —
+ * ServerRequest 레벨에서 만든 수정은 http() 프록시 호출에 반영되지 않기 때문이다.
+ */
 @Slf4j
 @Component
 @Order(1)
 public class SecurityHeaderFilter implements HandlerFilterFunction<ServerResponse, ServerResponse> {
 
-    // 클라이언트가 위조할 수 없도록 제거할 내부 전용 헤더 목록
-    // 게이트웨이가 검증 후 직접 주입한 헤더만 다운스트림에 전달
     private static final List<String> INTERNAL_HEADERS = List.of(
             "X-User-Id",
             "X-User-Role",
@@ -32,7 +35,6 @@ public class SecurityHeaderFilter implements HandlerFilterFunction<ServerRespons
             return next.handle(request);
         }
 
-        // 내부 헤더 포함 여부 로깅 (운영 시 위조 시도 감지용)
         INTERNAL_HEADERS.forEach(header -> {
             if (request.headers().firstHeader(header) != null) {
                 log.warn("[SecurityHeaderFilter] 내부 헤더 위조 시도 감지 — header: {}, ip: {}",
@@ -40,11 +42,6 @@ public class SecurityHeaderFilter implements HandlerFilterFunction<ServerRespons
             }
         });
 
-        // 내부 헤더 제거 후 재구성
-        ServerRequest sanitized = ServerRequest.from(request)
-                .headers(headers -> INTERNAL_HEADERS.forEach(headers::remove))
-                .build();
-
-        return next.handle(sanitized);
+        return next.handle(request);
     }
 }

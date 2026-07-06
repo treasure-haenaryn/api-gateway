@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import static org.springframework.cloud.gateway.server.mvc.filter.BeforeFilterFunctions.removeRequestHeader;
 import static org.springframework.cloud.gateway.server.mvc.filter.BeforeFilterFunctions.uri;
 import static org.springframework.cloud.gateway.server.mvc.filter.CircuitBreakerFilterFunctions.circuitBreaker;
 import static org.springframework.cloud.gateway.server.mvc.filter.RetryFilterFunctions.retry;
@@ -39,6 +40,13 @@ import static org.springframework.cloud.gateway.server.mvc.handler.HandlerFuncti
 @EnableScheduling
 @RequiredArgsConstructor
 public class RouteLoader {
+
+    private static final List<String> INTERNAL_HEADERS = List.of(
+            "X-User-Id",
+            "X-User-Role",
+            "X-User-Email",
+            "X-Internal-Token"
+    );
 
     private final RouteRepository routeRepository;
     private final CacheManager cacheManager;
@@ -132,6 +140,8 @@ public class RouteLoader {
                         .and(RequestPredicates.path("/error").negate()),
                         http())
                 .before(uri(URI.create(routeRecord.getDownstreamUri())));
+
+        INTERNAL_HEADERS.forEach(header -> builder.before(removeRequestHeader(header)));
 
         // 서킷브레이커 설정 적용 (circuit_breaker_config JSONB)
         applyCircuitBreaker(routeRecord, builder);
