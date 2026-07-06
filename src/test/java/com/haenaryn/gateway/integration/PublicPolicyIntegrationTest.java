@@ -21,13 +21,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * PUBLIC 정책 라우팅 HTTP 통합 테스트.
- *
- * <p>{@code gatewayRouterFunction} 빈은 Spring 컨텍스트 기동 시 한 번만 조립되므로,
- * 이 라우팅은 반드시 컨텍스트가 뜨기 전(Flyway 마이그레이션 직후)에 DB에 심어야 한다.
- * Postgres/Redis 컨테이너는 다른 정책 통합 테스트 클래스와 공유되므로(Singleton 패턴),
- * {@link #distinguishContext} 로 별도 컨텍스트를 강제하는 것과 별개로, 다른 클래스의
- * 라우팅 데이터가 남아있으면 predicate가 전부 동일(RequestPredicates.all())해서 서로 경합한다.
- * 그래서 {@link #cleanUpRoute()}에서 이 클래스가 심은 라우팅을 반드시 지운다.</p>
  */
 class PublicPolicyIntegrationTest extends AbstractIntegrationTest {
 
@@ -50,7 +43,6 @@ class PublicPolicyIntegrationTest extends AbstractIntegrationTest {
     @DynamicPropertySource
     static void distinguishContext(DynamicPropertyRegistry registry) {
         registry.add("test.policy.marker", () -> "public");
-        // 다른 정책 통합 테스트와 Redis IP 카운터를 공유하므로 넉넉하게 완화 (Rate Limit 자체는 RateLimitFilterTest에서 별도 검증)
         registry.add("gateway.rate-limit.ip-per-sec", () -> "10000");
     }
 

@@ -43,7 +43,10 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
 
-        // 로컬에 OTLP 수신 서버가 없으므로 컨텍스트 종료 시 연결 시도로 인한 WARN 로그를 막기 위해 비활성화
+        // OTLP 수신 서버 미연결 시 WARN 로그 방지
         registry.add("management.otlp.metrics.export.enabled", () -> "false");
+
+        // 테스트용 Hikari 풀 크기 제한 (독립 컨텍스트 다수 시 커넥션 고갈 방지)
+        registry.add("spring.datasource.hikari.maximum-pool-size", () -> "3");
     }
 }

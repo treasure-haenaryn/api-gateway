@@ -30,8 +30,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * JWT 정책 라우팅 HTTP 통합 테스트.
- *
- * <p>JWT만으로(X-API-Key 없이) 실제 HTTP 요청이 다운스트림까지 도달하는지 확인한다.</p>
  */
 class JwtPolicyIntegrationTest extends AbstractIntegrationTest {
 
@@ -65,7 +63,6 @@ class JwtPolicyIntegrationTest extends AbstractIntegrationTest {
     static void distinguishContext(DynamicPropertyRegistry registry) {
         registry.add("test.policy.marker", () -> "jwt");
         registry.add("gateway.jwt.jwks-uri", () -> jwksServer.jwksUri());
-        // 다른 정책 통합 테스트와 Redis IP 카운터를 공유하므로 원래값보다 크게 설정
         registry.add("gateway.rate-limit.ip-per-sec", () -> "10000");
     }
 
@@ -117,7 +114,7 @@ class JwtPolicyIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("JWT 정책 라우팅에 X-API-Key만 들고 요청해도 401을 반환한다 (JWT 정책은 API Key를 인정하지 않음)")
+    @DisplayName("JWT 정책 라우팅에 X-API-Key만 들고 요청해도 401을 반환한다")
     void apiKeyHeaderAloneIsNotAcceptedByJwtPolicy() {
         HttpHeaders headers = new HttpHeaders();
         headers.add("X-API-Key", "irrelevant-key");
@@ -130,7 +127,7 @@ class JwtPolicyIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("유효한 JWT로 요청하면 JWT 정책 라우팅이 실제로 다운스트림까지 프록시된다 (Phase 8에서 막혔던 시나리오)")
+    @DisplayName("유효한 JWT로 요청하면 JWT 정책 라우팅이 실제로 다운스트림까지 프록시된다")
     void validJwtPassesThroughToDownstream() {
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(validToken());

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -26,9 +27,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * API_KEY 정책 라우팅 HTTP 통합 테스트.
- *
- * <p>{@code gatewayRouterFunction}과 API Key/스코프 캐시 모두 컨텍스트 기동 시(ApplicationRunner)
- * DB를 읽어 채워지므로, 라우팅과 API Key/스코프 데이터를 전부 컨텍스트가 뜨기 전에 심어야 한다.</p>
  */
 class ApiKeyPolicyIntegrationTest extends AbstractIntegrationTest {
 
@@ -58,7 +56,6 @@ class ApiKeyPolicyIntegrationTest extends AbstractIntegrationTest {
     @DynamicPropertySource
     static void distinguishContext(DynamicPropertyRegistry registry) {
         registry.add("test.policy.marker", () -> "apikey");
-        // 다른 정책 통합 테스트와 Redis IP 카운터를 공유하므로 원래값보다 크게 설정 (Rate Limit 자체는 RateLimitFilterTest에서 별도 검증)
         registry.add("gateway.rate-limit.ip-per-sec", () -> "10000");
     }
 
@@ -165,7 +162,7 @@ class ApiKeyPolicyIntegrationTest extends AbstractIntegrationTest {
         HttpEntity<Void> entity = new HttpEntity<>(headers);
 
         ResponseEntity<String> response =
-                restTemplate.exchange("/anything", org.springframework.http.HttpMethod.GET, entity, String.class);
+                restTemplate.exchange("/anything", HttpMethod.GET, entity, String.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
     }

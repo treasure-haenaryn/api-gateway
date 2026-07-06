@@ -10,7 +10,6 @@ import org.springframework.cache.CacheManager;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.util.List;
 
@@ -32,23 +31,20 @@ class FallbackControllerTest {
     }
 
     @Test
-    @DisplayName("X-Gateway-Route-Id 헤더가 없으면 기본 메시지를 반환한다")
+    @DisplayName("routeId 없이 /fallback으로 호출하면 기본 메시지를 반환한다")
     void noRouteIdReturnsDefaultMessage() {
-        MockHttpServletRequest request = new MockHttpServletRequest();
-
-        ResponseEntity<FallbackController.FallbackResponse> response = controller.fallback(request);
+        ResponseEntity<FallbackController.FallbackResponse> response = controller.fallbackDefault();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(response.getBody().getMessage()).isEqualTo(DEFAULT_MESSAGE);
+        assertThat(response.getBody().getRouteId()).isNull();
     }
 
     @Test
     @DisplayName("routeId가 캐시에 없으면 기본 메시지를 반환한다")
     void routeNotInCacheReturnsDefaultMessage() {
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.addHeader("X-Gateway-Route-Id", "unknown-route");
-
-        ResponseEntity<FallbackController.FallbackResponse> response = controller.fallback(request);
+        ResponseEntity<FallbackController.FallbackResponse> response =
+                controller.fallbackForRoute("unknown-route");
 
         assertThat(response.getBody().getMessage()).isEqualTo(DEFAULT_MESSAGE);
         assertThat(response.getBody().getRouteId()).isEqualTo("unknown-route");
@@ -65,10 +61,8 @@ class FallbackControllerTest {
                 .isDeleted(false)
                 .build());
 
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.addHeader("X-Gateway-Route-Id", "order-route");
-
-        ResponseEntity<FallbackController.FallbackResponse> response = controller.fallback(request);
+        ResponseEntity<FallbackController.FallbackResponse> response =
+                controller.fallbackForRoute("order-route");
 
         assertThat(response.getBody().getMessage()).isEqualTo(DEFAULT_MESSAGE);
     }
@@ -85,10 +79,8 @@ class FallbackControllerTest {
                 .fallbackMessage("주문 서비스 점검 중입니다.")
                 .build());
 
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.addHeader("X-Gateway-Route-Id", "order-route");
-
-        ResponseEntity<FallbackController.FallbackResponse> response = controller.fallback(request);
+        ResponseEntity<FallbackController.FallbackResponse> response =
+                controller.fallbackForRoute("order-route");
 
         assertThat(response.getBody().getMessage()).isEqualTo("주문 서비스 점검 중입니다.");
         assertThat(response.getBody().getStatus()).isEqualTo("SERVICE_UNAVAILABLE");

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haenaryn.gateway.auth.AuthFilter;
 import com.haenaryn.gateway.cache.CacheConfig;
 import com.haenaryn.gateway.filter.ApiKeyScopeFilter;
+import com.haenaryn.gateway.filter.MetricsFilter;
 import com.haenaryn.gateway.filter.RateLimitFilter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +33,7 @@ class RouteLoaderTest {
     private AuthFilter authFilter;
     private ApiKeyScopeFilter apiKeyScopeFilter;
     private RateLimitFilter rateLimitFilter;
+    private MetricsFilter metricsFilter;
     private RouteLoader routeLoader;
 
     @BeforeEach
@@ -44,15 +46,18 @@ class RouteLoaderTest {
         authFilter = mock(AuthFilter.class);
         apiKeyScopeFilter = mock(ApiKeyScopeFilter.class);
         rateLimitFilter = mock(RateLimitFilter.class);
+        metricsFilter = mock(MetricsFilter.class);
 
-        // buildSingleRoute()가 builder.filter(authFilter.forPolicy(...))를 호출하므로
+        // buildSingleRoute()가 builder.filter(authFilter.forPolicy(...)) /
+        // builder.filter(metricsFilter.forRoute(...))를 호출하므로
         // 통과용 HandlerFilterFunction을 반환하도록 스텁
         HandlerFilterFunction<ServerResponse, ServerResponse> passThrough =
                 (request, next) -> next.handle(request);
         when(authFilter.forPolicy(any())).thenReturn(passThrough);
+        when(metricsFilter.forRoute(any())).thenReturn(passThrough);
 
         routeLoader = new RouteLoader(routeRepository, cacheManager, new ObjectMapper(),
-                authFilter, apiKeyScopeFilter, rateLimitFilter);
+                authFilter, apiKeyScopeFilter, rateLimitFilter, metricsFilter);
     }
 
     private RouteRecord.RouteRecordBuilder baseRoute(String routeId, int priority) {
@@ -187,5 +192,20 @@ class RouteLoaderTest {
 
         verify(authFilter, times(1)).forPolicy(AuthPolicy.PUBLIC);
         verify(authFilter, times(1)).forPolicy(AuthPolicy.JWT);
+    }
+
+    @Test
+    @DisplayName("buildRouterFunction은 각 라우팅의 routeId로 MetricsFilter를 부착한다")
+    void buildRouterFunctionAttachesMetricsFilterPerRoute() {
+        when(routeRepository.findAllActive()).thenReturn(List.of(
+                baseRoute("route-a", 1).build(),
+                baseRoute("route-b", 2).build()
+        ));
+        routeLoader.loadRoutes();
+
+        routeLoader.buildRouterFunction();
+
+        verify(metricsFilter, times(1)).forRoute("route-a");
+        verify(metricsFilter, times(1)).forRoute("route-b");
     }
 }

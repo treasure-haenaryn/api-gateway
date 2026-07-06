@@ -15,9 +15,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 로컬에 경량 HTTP 서버({@code com.sun.net.httpserver.HttpServer})를 띄워 실제 JWKS
- * 엔드포인트를 서빙하고, {@code JwtConfig}의 jwks-uri가 이 서버를 가리키게 해
- * 프로덕션 코드와 동일한 "HTTP로 JWKS를 읽어오는" 경로를 그대로 검증한다.
+ * 로컬에 경량 HTTP 서버를 띄워 실제 JWKS 엔드포인트를 서빙하는 테스트 유틸.
  */
 public final class LocalJwksServer implements AutoCloseable {
 
@@ -44,7 +42,6 @@ public final class LocalJwksServer implements AutoCloseable {
         }
     }
 
-    // EC 공개키 + kid로 JWKS(JWK Set) 응답 본문을 생성하는 헬퍼
     public static JWKSet toJwkSet(ECPublicKey publicKey, String kid) {
         ECKey ecKey = new ECKey.Builder(Curve.P_256, publicKey)
                 .keyID(kid)
@@ -64,15 +61,11 @@ public final class LocalJwksServer implements AutoCloseable {
         }
     }
 
-    // 키 로테이션 시나리오 재현: 서빙되는 JWKS 내용을 교체
     public void updateKeys(JWKSet jwkSet) {
         this.responseBody = jwkSet.toString();
         this.responseStatus.set(200);
     }
 
-    // JWKS 로드 실패 시나리오 재현: 5xx 응답으로 전환
-    // → HttpURLConnection.getInputStream()이 IOException을 던지므로
-    //   JWKSet.load(URL)도 실패해 JwksService의 catch 블록이 실행됨
     public void respondWithServerError() {
         this.responseStatus.set(500);
     }
