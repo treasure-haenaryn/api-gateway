@@ -9,8 +9,6 @@ import com.haenaryn.gateway.filter.MetricsFilter;
 import com.haenaryn.gateway.filter.RateLimitFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.caffeine.CaffeineCache;
@@ -25,11 +23,13 @@ import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerResponse;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import static org.springframework.cloud.gateway.server.mvc.filter.BeforeFilterFunctions.removeRequestHeader;
 import static org.springframework.cloud.gateway.server.mvc.filter.BeforeFilterFunctions.uri;
 import static org.springframework.cloud.gateway.server.mvc.filter.CircuitBreakerFilterFunctions.circuitBreaker;
 import static org.springframework.cloud.gateway.server.mvc.filter.RetryFilterFunctions.retry;
@@ -40,7 +40,14 @@ import static org.springframework.cloud.gateway.server.mvc.handler.HandlerFuncti
 @Component
 @EnableScheduling
 @RequiredArgsConstructor
-public class RouteLoader implements ApplicationRunner {
+public class RouteLoader {
+
+    private static final List<String> INTERNAL_HEADERS = List.of(
+            "X-User-Id",
+            "X-User-Role",
+            "X-User-Email",
+            "X-Internal-Token"
+    );
 
     private final RouteRepository routeRepository;
     private final CacheManager cacheManager;
@@ -49,11 +56,7 @@ public class RouteLoader implements ApplicationRunner {
     private final ApiKeyScopeFilter apiKeyScopeFilter;
     private final RateLimitFilter rateLimitFilter;
     private final MetricsFilter metricsFilter;
-
-    @Override
-    public void run(ApplicationArguments args) {
-        loadRoutes();
-    }
+    private final DynamicRouterFunction dynamicRouterFunction;
 
     @Scheduled(fixedDelayString = "${gateway.cache.route-reload-interval-ms:30000}")
     public void scheduledReload() {
@@ -79,6 +82,8 @@ public class RouteLoader implements ApplicationRunner {
         routes.forEach(r -> cache.put(r.getRouteId(), r));
 
         log.info("[RouteLoader] 라우팅 캐시 로드 완료 — 총 {}개", routes.size());
+
+        rebuildRouter();
     }
 
     public void refreshRoute(String routeId) {
@@ -98,6 +103,13 @@ public class RouteLoader implements ApplicationRunner {
                     log.info("[RouteLoader] 라우팅 캐시 제거 (DB 없음) — routeId: {}", routeId);
                 }
         );
+
+        rebuildRouter();
+    }
+
+    // 캐시 변경 후 RouterFunction을 다시 조립해 DynamicRouterFunction의 위임 대상을 교체한다.
+    private void rebuildRouter() {
+        dynamicRouterFunction.replace(buildRouterFunction());
     }
 
     public RouterFunction<ServerResponse> buildRouterFunction() {
@@ -130,11 +142,13 @@ public class RouteLoader implements ApplicationRunner {
                         http())
                 .before(uri(URI.create(routeRecord.getDownstreamUri())));
 
-        // 서킷브레이커 설정 적용 (circuit_breaker_config JSONB)
-        applyCircuitBreaker(routeRecord, builder);
+        INTERNAL_HEADERS.forEach(header -> builder.before(removeRequestHeader(header)));
 
         // Retry 설정 적용 (retry_config JSONB)
         applyRetry(routeRecord, builder);
+
+        // 서킷브레이커 설정 적용 (circuit_breaker_config JSONB)
+        applyCircuitBreaker(routeRecord, builder);
 
         // 스코프 검증은 API_KEY 정책에서만 부착
         // Rate Limit은 항상 부착 (IP 기반 + API Key 기반 모두 처리)
@@ -191,14 +205,13 @@ public class RouteLoader implements ApplicationRunner {
             Map<String, Object> config = objectMapper.readValue(
                     routeRecord.getRetryConfig(), new TypeReference<>() {});
 
-            int retries = (int) config.getOrDefault("retries", 3);
+            int retries = (int) config.getOrDefault("retries", 2);
 
             // GET만 재시도 (멱등성 없는 POST/PUT/DELETE 제외)
             builder.filter(retry(r -> r
                     .setRetries(retries)
                     .setSeries(Set.of(HttpStatus.Series.SERVER_ERROR))
                     .setMethods(Set.of(HttpMethod.GET))
-                    .setCacheBody(true)
             ));
 
             log.debug("[RouteLoader] Retry 적용 — routeId: {}, retries: {}",
