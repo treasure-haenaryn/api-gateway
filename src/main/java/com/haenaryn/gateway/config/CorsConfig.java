@@ -33,7 +33,7 @@ public class CorsConfig {
 
         // 허용 오리진 (환경변수로 외부화)
         List<String> origins = Arrays.asList(allowedOrigins.split(","));
-        config.setAllowedOrigins(origins);
+        config.setAllowedOriginPatterns(origins);
         log.info("[CorsConfig] 허용 오리진: {}", origins);
 
         // 허용 메서드
