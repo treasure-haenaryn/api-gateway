@@ -14,8 +14,6 @@ import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 @Slf4j
@@ -27,17 +25,40 @@ public class RateLimitFilter implements HandlerFilterFunction<ServerResponse, Se
     private final StringRedisTemplate redisTemplate;
     private final RateLimitConfig rateLimitConfig;
 
-    // Race Condition 방지
-    private static final String RATE_LIMIT_SCRIPT = """
-            local count = redis.call('INCR', KEYS[1])
-            if count == 1 then
-                redis.call('EXPIRE', KEYS[1], ARGV[1])
+    // 토큰 버킷 원자적 리필+소비. 반환값: 소비 후 남은 토큰 수(정수), 거부 시 -1
+    private static final String TOKEN_BUCKET_SCRIPT = """
+            local capacity = tonumber(ARGV[1])
+            local refill_rate = tonumber(ARGV[2])
+            local now = tonumber(ARGV[3])
+
+            local bucket = redis.call('HMGET', KEYS[1], 'tokens', 'timestamp')
+            local tokens = tonumber(bucket[1])
+            local last_time = tonumber(bucket[2])
+
+            if tokens == nil then
+                tokens = capacity
+                last_time = now
             end
-            return count
+
+            local delta = now - last_time
+            if delta < 0 then delta = 0 end
+            tokens = math.min(capacity, tokens + delta * refill_rate)
+
+            local remaining = -1
+            if tokens >= 1 then
+                tokens = tokens - 1
+                remaining = math.floor(tokens)
+            end
+
+            redis.call('HSET', KEYS[1], 'tokens', tokens, 'timestamp', now)
+            local ttl = math.ceil(capacity / refill_rate) + 10
+            redis.call('EXPIRE', KEYS[1], ttl)
+
+            return remaining
             """;
 
     private static final DefaultRedisScript<Long> SCRIPT =
-            new DefaultRedisScript<>(RATE_LIMIT_SCRIPT, Long.class);
+            new DefaultRedisScript<>(TOKEN_BUCKET_SCRIPT, Long.class);
 
     @Override
     public ServerResponse filter(ServerRequest request, HandlerFunction<ServerResponse> next)
@@ -53,10 +74,11 @@ public class RateLimitFilter implements HandlerFilterFunction<ServerResponse, Se
                 clientIp, apiKeyPrefix, rateLimitConfig.getIpPerSec());
 
         // 1. IP별 초당 제한 확인
-        if (!checkRateLimit(
-                "gateway:ratelimit:ip:" + clientIp + ":sec:" + Instant.now().getEpochSecond(),
+        long ipRemaining = consumeToken(
+                "gateway:ratelimit:bucket:ip:" + clientIp,
                 rateLimitConfig.getIpPerSec(),
-                1)) {
+                rateLimitConfig.getIpPerSec());
+        if (ipRemaining < 0) {
             log.warn("[RateLimitFilter] IP 초당 제한 초과 — ip: {}", clientIp);
             return buildRateLimitResponse(rateLimitConfig.getIpPerSec(), 0, 1);
         }
@@ -66,20 +88,22 @@ public class RateLimitFilter implements HandlerFilterFunction<ServerResponse, Se
             Long apiKeyId = (Long) request.attributes().get("apiKeyId");
             String apiKeyIdStr = apiKeyId != null ? String.valueOf(apiKeyId) : apiKeyPrefix;
 
-            if (!checkRateLimit(
-                    "gateway:ratelimit:apikey:" + apiKeyIdStr + ":sec:" + Instant.now().getEpochSecond(),
+            long apiKeySecRemaining = consumeToken(
+                    "gateway:ratelimit:bucket:apikey:sec:" + apiKeyIdStr,
                     rateLimitConfig.getApikeyPerSec(),
-                    1)) {
+                    rateLimitConfig.getApikeyPerSec());
+            if (apiKeySecRemaining < 0) {
                 log.warn("[RateLimitFilter] API Key 초당 제한 초과 — prefix: {}", apiKeyPrefix);
                 return buildRateLimitResponse(rateLimitConfig.getApikeyPerSec(), 0, 1);
             }
 
-            // 3. API Key별 일별 제한 확인
-            String today = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
-            if (!checkRateLimit(
-                    "gateway:ratelimit:apikey:" + apiKeyIdStr + ":day:" + today,
+            // 3. API Key별 일별 제한 확인 (24시간에 걸쳐 연속 리필 — 자정 리셋 아님)
+            double dailyRefillPerSec = rateLimitConfig.getApikeyPerDay() / 86400.0;
+            long apiKeyDayRemaining = consumeToken(
+                    "gateway:ratelimit:bucket:apikey:day:" + apiKeyIdStr,
                     rateLimitConfig.getApikeyPerDay(),
-                    86400)) {
+                    dailyRefillPerSec);
+            if (apiKeyDayRemaining < 0) {
                 log.warn("[RateLimitFilter] API Key 일별 제한 초과 — prefix: {}", apiKeyPrefix);
                 return buildRateLimitResponse(rateLimitConfig.getApikeyPerDay(), 0, 86400);
             }
@@ -88,26 +112,29 @@ public class RateLimitFilter implements HandlerFilterFunction<ServerResponse, Se
         return next.handle(request);
     }
 
-    // Lua 스크립트로 원자적 카운트 증가 후 제한값 비교
-    private boolean checkRateLimit(String key, int limit, int ttlSeconds) {
+    // 토큰 버킷 소비 — 반환값: 성공 시 남은 토큰 수(0 이상), 거부 시 -1
+    private long consumeToken(String key, double capacity, double refillPerSec) {
         try {
-            Long count = redisTemplate.execute(
+            double now = Instant.now().toEpochMilli() / 1000.0;
+            Long remaining = redisTemplate.execute(
                     SCRIPT,
                     List.of(key),
-                    String.valueOf(ttlSeconds)
+                    String.valueOf(capacity),
+                    String.valueOf(refillPerSec),
+                    String.valueOf(now)
             );
-            return count != null && count <= limit;
+            return remaining == null ? -1 : remaining;
         } catch (Exception e) {
             // Redis 장애 시 관용적 정책 → 통과 (서비스 중단 방지)
             log.error("[RateLimitFilter] Redis 오류 — Rate Limit 스킵", e);
-            return true;
+            return Long.MAX_VALUE;
         }
     }
 
-    private ServerResponse buildRateLimitResponse(int limit, int remaining, int resetSeconds) {
+    private ServerResponse buildRateLimitResponse(double limit, int remaining, int resetSeconds) {
         long resetTime = Instant.now().getEpochSecond() + resetSeconds;
         return ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
-                .header("X-RateLimit-Limit", String.valueOf(limit))
+                .header("X-RateLimit-Limit", String.valueOf((long) limit))
                 .header("X-RateLimit-Remaining", String.valueOf(remaining))
                 .header("X-RateLimit-Reset", String.valueOf(resetTime))
                 .header("Retry-After", String.valueOf(resetSeconds))

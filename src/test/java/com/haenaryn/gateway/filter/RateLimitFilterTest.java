@@ -30,6 +30,10 @@ class RateLimitFilterTest {
     private static final int APIKEY_PER_SEC = 100;
     private static final int APIKEY_PER_DAY = 10_000;
 
+    // 토큰 버킷 스크립트는 성공 시 남은 토큰 수(0 이상), 거부 시 -1을 반환한다
+    private static final long REJECTED = -1L;
+    private static final long ALLOWED = 1L;
+
     private StringRedisTemplate redisTemplate;
     private RateLimitFilter filter;
 
@@ -46,10 +50,10 @@ class RateLimitFilterTest {
     }
 
     @SuppressWarnings("unchecked")
-    private void stubExecuteReturns(Long... countsInOrder) {
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any()))
-                .thenReturn(countsInOrder[0],
-                        java.util.Arrays.copyOfRange(countsInOrder, 1, countsInOrder.length));
+    private void stubExecuteReturns(Long... valuesInOrder) {
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any()))
+                .thenReturn(valuesInOrder[0],
+                        java.util.Arrays.copyOfRange(valuesInOrder, 1, valuesInOrder.length));
     }
 
     @SuppressWarnings("unchecked")
@@ -62,7 +66,7 @@ class RateLimitFilterTest {
     @Test
     @DisplayName("IP 초당 제한을 초과하면 429와 RateLimit 헤더를 반환한다")
     void ipLimitExceededReturns429() throws Exception {
-        stubExecuteReturns((long) (IP_PER_SEC + 1));
+        stubExecuteReturns(REJECTED);
         ServerRequest req = of(request("GET", "/api/orders"));
         HandlerFunction<ServerResponse> next = okHandler();
 
@@ -77,7 +81,7 @@ class RateLimitFilterTest {
     @Test
     @DisplayName("API Key 초당 제한을 초과하면 429를 반환한다 (IP 제한은 통과)")
     void apiKeyPerSecLimitExceededReturns429() throws Exception {
-        stubExecuteReturns(1L, (long) (APIKEY_PER_SEC + 1));
+        stubExecuteReturns(ALLOWED, REJECTED);
         MockHttpServletRequest servletRequest = request("GET", "/api/orders");
         servletRequest.setAttribute("apiKeyPrefix", "gw_sk_te");
         servletRequest.setAttribute("apiKeyId", 1L);
@@ -93,7 +97,7 @@ class RateLimitFilterTest {
     @Test
     @DisplayName("API Key 일별 제한을 초과하면 429를 반환한다 (초당 제한은 통과)")
     void apiKeyPerDayLimitExceededReturns429() throws Exception {
-        stubExecuteReturns(1L, 1L, (long) (APIKEY_PER_DAY + 1));
+        stubExecuteReturns(ALLOWED, ALLOWED, REJECTED);
         MockHttpServletRequest servletRequest = request("GET", "/api/orders");
         servletRequest.setAttribute("apiKeyPrefix", "gw_sk_te");
         servletRequest.setAttribute("apiKeyId", 1L);
@@ -109,7 +113,7 @@ class RateLimitFilterTest {
     @Test
     @DisplayName("모든 제한 이내이면 다운스트림으로 통과한다")
     void withinAllLimitsPasses() throws Exception {
-        stubExecuteReturns(1L, 1L, 1L);
+        stubExecuteReturns(ALLOWED, ALLOWED, ALLOWED);
         MockHttpServletRequest servletRequest = request("GET", "/api/orders");
         servletRequest.setAttribute("apiKeyPrefix", "gw_sk_te");
         servletRequest.setAttribute("apiKeyId", 1L);
@@ -124,7 +128,7 @@ class RateLimitFilterTest {
     @Test
     @DisplayName("Redis 장애 시 fail-open 정책으로 통과한다")
     void redisFailureFailsOpen() throws Exception {
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any()))
                 .thenThrow(new RuntimeException("Redis connection refused"));
         ServerRequest req = of(request("GET", "/api/orders"));
         HandlerFunction<ServerResponse> next = okHandler();
@@ -145,13 +149,13 @@ class RateLimitFilterTest {
 
             assertThat(response.statusCode().value()).isEqualTo(200);
         }
-        verify(redisTemplate, never()).execute(any(RedisScript.class), anyList(), any());
+        verify(redisTemplate, never()).execute(any(RedisScript.class), anyList(), any(), any(), any());
     }
 
     @Test
     @DisplayName("X-Forwarded-For 헤더가 있으면 원격 주소 대신 사용한다")
     void usesForwardedForHeaderWhenPresent() throws Exception {
-        stubExecuteReturns(1L);
+        stubExecuteReturns(ALLOWED);
         MockHttpServletRequest servletRequest = request("GET", "/api/orders");
         servletRequest.addHeader("X-Forwarded-For", "203.0.113.5, 10.0.0.1");
         ServerRequest req = of(servletRequest);
@@ -161,7 +165,7 @@ class RateLimitFilterTest {
 
         @SuppressWarnings("unchecked")
         org.mockito.ArgumentCaptor<List<String>> keysCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
-        verify(redisTemplate).execute(any(RedisScript.class), keysCaptor.capture(), any());
+        verify(redisTemplate).execute(any(RedisScript.class), keysCaptor.capture(), any(), any(), any());
         assertThat(keysCaptor.getValue().get(0)).contains("203.0.113.5");
     }
 }
