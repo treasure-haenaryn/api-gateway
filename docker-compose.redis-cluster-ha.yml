@@ -1,0 +1,162 @@
+# 6노드 Redis Cluster (마스터 3 + 레플리카 3) — 페일오버 검증용
+#
+# 기존 docker-compose.yml의 단일 노드 redis 서비스와는 별개 파일입니다.
+# 목적이 다릅니다:
+#   - docker-compose.yml            : CROSSSLOT 등 API 제약만 저비용으로 재현 (평소 개발용)
+#   - docker-compose.redis-cluster-ha.yml (이 파일) : 실제 마스터 장애 시 레플리카 자동 승격
+#     (페일오버)까지 검증 (HA 학습/시연용, 필요할 때만 기동)
+#
+# ⚠️ 현재 알려진 제약: cluster-announce-ip는 리터럴 IP만 허용하고 호스트명은 안 됨.
+# 컨테이너 내부 IP(172.30.0.x)로 클러스터를 구성하므로, 컨테이너끼리의 통신과
+# redis-cli를 이용한 클러스터 형성/페일오버 검증은 이 구성 그대로 가능하다.
+# 다만 macOS Docker Desktop은 호스트에서 브리지 네트워크 내부 IP로 직접 라우팅을 안 열어주므로,
+# IntelliJ로 띄운 앱(호스트 프로세스)이 이 클러스터에 직접 붙는 것은 별도 조치가 필요하다
+# (예: 앱을 같은 docker 네트워크의 컨테이너로 띄우기). 이 파일은 우선 "클러스터 형성 및
+# 페일오버 동작 자체"를 redis-cli로 검증하는 데 집중한다.
+#
+# 사용법:
+#   docker compose -f docker-compose.redis-cluster-ha.yml up -d
+#   (종료: docker compose -f docker-compose.redis-cluster-ha.yml down -v)
+#
+# 클러스터 상태 확인:
+#   docker exec gateway-redis-cluster-create redis-cli -c -h 172.30.0.11 cluster info
+#   docker exec gateway-redis-cluster-create redis-cli -c -h 172.30.0.11 cluster nodes
+#
+# 페일오버 검증 (마스터 하나를 죽여서 레플리카가 승격되는지 확인):
+#   docker stop gateway-redis-master-1
+#   # cluster-node-timeout(5초) + 승격 시간만큼 대기 후
+#   docker exec gateway-redis-cluster-create redis-cli -c -h 172.30.0.12 cluster nodes
+#   # 죽은 172.30.0.11이 fail로, 그 레플리카였던 노드가 master로 바뀌어 있어야 함
+
+services:
+  redis-master-1:
+    image: redis:7
+    container_name: gateway-redis-master-1
+    networks:
+      redis_cluster_net:
+        ipv4_address: 172.30.0.11
+    ports:
+      - "7001:6379"
+      - "17001:16379"
+    command: >
+      redis-server
+      --port 6379
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+
+  redis-master-2:
+    image: redis:7
+    container_name: gateway-redis-master-2
+    networks:
+      redis_cluster_net:
+        ipv4_address: 172.30.0.12
+    ports:
+      - "7002:6379"
+      - "17002:16379"
+    command: >
+      redis-server
+      --port 6379
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+
+  redis-master-3:
+    image: redis:7
+    container_name: gateway-redis-master-3
+    networks:
+      redis_cluster_net:
+        ipv4_address: 172.30.0.13
+    ports:
+      - "7003:6379"
+      - "17003:16379"
+    command: >
+      redis-server
+      --port 6379
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+
+  redis-replica-1:
+    image: redis:7
+    container_name: gateway-redis-replica-1
+    networks:
+      redis_cluster_net:
+        ipv4_address: 172.30.0.14
+    ports:
+      - "7004:6379"
+      - "17004:16379"
+    command: >
+      redis-server
+      --port 6379
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+
+  redis-replica-2:
+    image: redis:7
+    container_name: gateway-redis-replica-2
+    networks:
+      redis_cluster_net:
+        ipv4_address: 172.30.0.15
+    ports:
+      - "7005:6379"
+      - "17005:16379"
+    command: >
+      redis-server
+      --port 6379
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+
+  redis-replica-3:
+    image: redis:7
+    container_name: gateway-redis-replica-3
+    networks:
+      redis_cluster_net:
+        ipv4_address: 172.30.0.16
+    ports:
+      - "7006:6379"
+      - "17006:16379"
+    command: >
+      redis-server
+      --port 6379
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+
+  # 1회성 클러스터 생성 컨테이너 — 마스터 3 + 레플리카 3, 레플리카는 자동으로 마스터에 1개씩 배정됨
+  # 클러스터 형성 후에도 redis-cli 클라이언트 용도로 계속 떠 있게 함 (상태 확인/페일오버 검증용)
+  redis-cluster-create:
+    image: redis:7
+    container_name: gateway-redis-cluster-create
+    networks:
+      - redis_cluster_net
+    depends_on:
+      - redis-master-1
+      - redis-master-2
+      - redis-master-3
+      - redis-replica-1
+      - redis-replica-2
+      - redis-replica-3
+    entrypoint: ["sh", "-c", "sleep 5 && redis-cli --cluster create 172.30.0.11:6379 172.30.0.12:6379 172.30.0.13:6379 172.30.0.14:6379 172.30.0.15:6379 172.30.0.16:6379 --cluster-replicas 1 --cluster-yes && tail -f /dev/null"]
+    restart: "no"
+
+networks:
+  redis_cluster_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
