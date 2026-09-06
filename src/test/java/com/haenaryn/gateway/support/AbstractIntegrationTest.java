@@ -27,8 +27,15 @@ public abstract class AbstractIntegrationTest {
                 .withPassword("gateway");
         POSTGRES.start();
 
-        REDIS = new RedisContainer(RedisContainer.DEFAULT_IMAGE_NAME.withTag("7"));
+        REDIS = new RedisContainer(RedisContainer.DEFAULT_IMAGE_NAME.withTag("7"))
+                .withCommand("redis-server", "--cluster-enabled", "yes", "--cluster-config-file", "nodes.conf");
         REDIS.start();
+        try {
+            // 단일 노드에 전체 해시 슬롯을 할당해야 실제 명령을 받을 수 있음 (docker-compose의 redis-cluster-init과 동일한 역할)
+            REDIS.execInContainer("redis-cli", "cluster", "addslotsrange", "0", "16383");
+        } catch (Exception e) {
+            throw new IllegalStateException("Redis 클러스터 슬롯 할당 실패", e);
+        }
     }
 
     @Autowired
@@ -40,8 +47,8 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
 
-        registry.add("spring.data.redis.host", REDIS::getHost);
-        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        registry.add("spring.data.redis.cluster.nodes",
+                () -> REDIS.getHost() + ":" + REDIS.getMappedPort(6379));
 
         // OTLP 수신 서버 미연결 시 WARN 로그 방지
         registry.add("management.otlp.metrics.export.enabled", () -> "false");

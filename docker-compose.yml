@@ -23,11 +23,37 @@ services:
     container_name: gateway-redis
     ports:
       - "6379:6379"
+    # 🔥 실무 튜닝 command 적용
+    # 1. --cluster-enabled yes : GCP Valkey 클러스터의 CROSSSLOT(해시 태그) 리스크를 로컬에서 재현
+    # 2. --maxmemory 256mb     : 메모리 한계치를 임의 설정 (로컬 테스트용)
+    # 3. --maxmemory-policy volatile-lru : 메모리 고갈 시 TTL(만료 시간)이 설정된 레이트리밋/JWKS 캐시 키부터 지우도록 설정
+    command: >
+      redis-server 
+      --cluster-enabled yes 
+      --cluster-config-file nodes.conf 
+      --cluster-node-timeout 5000 
+      --maxmemory 256mb 
+      --maxmemory-policy volatile-lru
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # ping만으로는 슬롯 미할당 상태도 PONG을 반환해버려 무의미함 — cluster_state까지 확인해야 진짜 준비 완료 여부를 알 수 있음
+      test: ["CMD-SHELL", "redis-cli cluster info | grep -q 'cluster_state:ok'"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+
+  # 단일 노드에 16384개 해시 슬롯 전체를 할당해 "클러스터 하나짜리"로 동작하게 만드는 1회성 초기화 컨테이너
+  # (redis-cli --cluster create는 최소 3개 마스터가 필요해서 단일 노드에는 addslotsrange를 씀)
+  redis-cluster-init:
+    image: redis:7
+    container_name: gateway-redis-cluster-init
+    depends_on:
+      - redis
+    entrypoint: >
+      sh -c "
+        until redis-cli -h redis -p 6379 ping; do sleep 1; done &&
+        redis-cli -h redis -p 6379 cluster addslotsrange 0 16383 || true
+      "
+    restart: "no"
 
   mock-service:
     image: mockserver/mockserver:latest
